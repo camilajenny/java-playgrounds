@@ -6,5 +6,5 @@ public interface EthiopianTimeConverter {
 
     LocalDateTime toLocalDateTime(EthiopianDateTime et);
 
-    EthiopianDateTime convertFromLocalDateTime(LocalDateTime dateTime);
+    EthiopianDateTime toEthiopianDateTime(LocalDateTime dateTime);
 }

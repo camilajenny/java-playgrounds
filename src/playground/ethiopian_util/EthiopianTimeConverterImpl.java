@@ -1,5 +1,6 @@
 package playground.ethiopian_util;
 
+import static playground.ethiopian_util.EthiopianPeriod.DAY;
 import static playground.ethiopian_util.EthiopianPeriod.NIGHT;
 
 import java.time.LocalDate;
@@ -15,17 +16,16 @@ public class EthiopianTimeConverterImpl implements EthiopianTimeConverter {
     @Override public LocalDateTime toLocalDateTime(EthiopianDateTime et) {
         LocalDate date = convertEthiopianToGregorianDate(et.year(), et.month(), et.day());
 
-        int westernHour = et.hour() % 12 + 6;
-        if (et.period() == NIGHT)
-            westernHour = (westernHour + 12) % 24;
+        final var sunrise = getSunrise(date);
+        final var sunset = getSunset(date);
 
-        return LocalDateTime.of(
-            date,
-            LocalTime.of(westernHour, et.minute(), et.second())
-        );
+        return LocalDateTime.of(date, et.period() == DAY ? sunrise : sunset)
+            .plusHours(et.hour())
+            .plusMinutes(et.minute())
+            .plusSeconds(et.second());
     }
 
-    @Override public EthiopianDateTime convertFromLocalDateTime(LocalDateTime dateTime) {
+    @Override public EthiopianDateTime toEthiopianDateTime(LocalDateTime dateTime) {
         int jdn = gregorianToJDN(
             dateTime.getYear(),
             dateTime.getMonthValue(),
@@ -33,7 +33,15 @@ public class EthiopianTimeConverterImpl implements EthiopianTimeConverter {
         );
 
         EthiopianDate date = toEthiopianDate(jdn);
-        EthiopianTime time = toEthiopianTime(dateTime.toLocalTime());
+        final var localTime = dateTime.toLocalTime();
+        final var localDate = LocalDate.of(dateTime.getYear(), dateTime.getMonth().getValue(), dateTime.getDayOfMonth());
+        final var sunrise = getSunrise(localDate);
+        final var sunset = getSunset(localDate);
+
+        if(localTime.isBefore(sunrise))
+            date = date.previousDay();
+
+        EthiopianTime time = toEthiopianTime(localTime, sunrise, sunset);
 
         return new EthiopianDateTime(
             date.year(),
@@ -46,23 +54,69 @@ public class EthiopianTimeConverterImpl implements EthiopianTimeConverter {
         );
     }
 
-    private EthiopianTime toEthiopianTime(LocalTime time) {
-        int hour = time.getHour();
-
-        EthiopianPeriod period;
-        int etHour;
-
-        if (hour >= 6 && hour < 18) {
-            period = EthiopianPeriod.DAY;
-            etHour = hour - 6;
-        } else {
-            period = EthiopianPeriod.NIGHT;
-            etHour = (hour + 6) % 12;
+    private LocalTime getSunrise(LocalDate date) {
+        if (!config.useRealSunrise()) {
+            return LocalTime.of(6, 0);
         }
 
-        if (etHour == 0) etHour = 12;
+        LocalTime sunrise = SunTimeCalculator.sunrise(
+            date,
+            config.latitude(),
+            config.longitude()
+        );
 
-        return new EthiopianTime(etHour, time.getMinute(), time.getSecond(), period);
+        return sunrise != null ? sunrise : LocalTime.of(6, 0);
+    }
+
+    private LocalTime getSunset(LocalDate date) {
+        if (!config.useRealSunrise()) {
+            return LocalTime.of(18, 0);
+        }
+
+        LocalTime sunset = SunTimeCalculator.sunset(
+            date,
+            config.latitude(),
+            config.longitude()
+        );
+
+        return sunset != null ? sunset : LocalTime.of(18, 0);
+    }
+
+
+    private EthiopianTime toEthiopianTime(LocalTime time, LocalTime sunrise, LocalTime sunset) {
+        EthiopianPeriod period;
+        int etHour;
+        int etMinute;
+        if (time.isBefore(sunrise)) {
+            period = NIGHT;
+            etHour = 24 - sunset.getHour() + time.getHour();
+            etMinute = 60 - sunset.getMinute() + time.getMinute();
+            if (etMinute > 60) {
+                etHour += 1;
+                etMinute -= 60;
+            }
+        } else if (time.isBefore(sunset)) {
+            period = DAY;
+            etHour = time.getHour() - sunrise.getHour();
+            etMinute = time.getMinute() - sunrise.getMinute();
+            if (etMinute < 0) {
+                etHour -= 1;
+                etMinute += 60;
+            }
+        } else {
+            period = NIGHT;
+            etHour = time.getHour() - sunset.getHour();
+            etMinute = time.getMinute() - sunset.getMinute();
+            if (etMinute < 0) {
+                etHour -= 1;
+                etMinute += 60;
+            }
+        }
+
+        if (etHour > 12)
+            etHour %= 12;
+
+        return new EthiopianTime(etHour, etMinute, time.getSecond(), period);
     }
 
     private LocalDate convertEthiopianToGregorianDate(int year, int month, int day) {
@@ -71,11 +125,11 @@ public class EthiopianTimeConverterImpl implements EthiopianTimeConverter {
     }
 
     private int ethiopianToJDN(int year, int month, int day) {
-        return (1723856
+        return 1724221
             + 365 * (year - 1)
             + (year / 4)
             + 30 * (month - 1)
-            + day - 1);
+            + day - 1;
     }
 
     private LocalDate jdnToGregorian(int jdn) {
